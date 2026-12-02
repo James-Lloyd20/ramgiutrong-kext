@@ -1,0 +1,4 @@
+build/RamGiuTrong.kext/Contents/MacOS/RamGiuTrong:
+Mach header
+      magic  cputype cpusubtype  caps    filetype ncmds sizeofcmds      flags
+MH_MAGIC_64   X86_64        ALL  0x00  KEXTBUNDLE     7       1080   NOUNDEFS DYLDLINK TWOLEVEL

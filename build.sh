@@ -32,7 +32,7 @@ otool -l "$BIN" | grep ' cmd ' | sort | uniq -c | tee "$B/loadcmds.txt"
 if grep -q 'LC_DYLD_CHAINED_FIXUPS\|LC_DYLD_INFO' "$B/loadcmds.txt"; then echo "LOI: co dyld fixups"; exit 1; fi
 # Ky hieu chua giai phai nam trong danh sach export KPI cua xnu (kextlibs khong chay tren may ARM cua GitHub)
 XNU_TAG=xnu-12377.121.6
-for f in BSDKernel IOKit Libkern Mach BSDKernel.x86_64 IOKit.x86_64 Libkern.x86_64 Mach.x86_64; do
+for f in BSDKernel IOKit Libkern Mach Unsupported BSDKernel.x86_64 IOKit.x86_64 Libkern.x86_64 Mach.x86_64 Unsupported.x86_64; do
     curl -fsSL "https://raw.githubusercontent.com/apple-oss-distributions/xnu/$XNU_TAG/config/$f.exports"
 done | sed 's/:.*//' | tr -d '\r' | sort -u > "$B/kpi.txt"
 [ "$(wc -l < "$B/kpi.txt")" -gt 1000 ] || { echo "LOI: khong tai duoc danh sach KPI"; exit 1; }
@@ -41,7 +41,7 @@ nm -u "$BIN" | sort -u > "$B/undef.txt"
 comm -23 "$B/undef.txt" "$B/kpi.txt" | grep -v "_RESERVED" > "$B/thieu.txt" || true
 echo "Ky hieu chua giai: $(wc -l < "$B/undef.txt"), khong co trong KPI ($XNU_TAG): $(wc -l < "$B/thieu.txt")"
 if [ -s "$B/thieu.txt" ]; then cat "$B/thieu.txt"; echo "LOI: co ky hieu ngoai KPI"; exit 1; fi
-grep -E '^_(vfs_iterate|vnode_iterate|ubc_msync|sysctlbyname|IOCreateThread)$' "$B/undef.txt"
+grep -E '^_(vfs_iterate|vnode_iterate|ubc_msync|sysctlbyname|IOCreateThread|max_mem|sysctl__vm_children)$' "$B/undef.txt"
 shasum -a 256 "$BIN" | tee "$B/sha256.txt"
 (cd "$B" && ditto -c -k --keepParent RamGiuTrong.kext RamGiuTrong.kext.zip)
 echo "XONG: $B/RamGiuTrong.kext.zip"

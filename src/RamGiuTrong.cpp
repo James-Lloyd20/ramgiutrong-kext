@@ -20,6 +20,7 @@
 #include <sys/vnode.h>
 #include <sys/ubc.h>
 #include <pexpert/pexpert.h>
+#include <libkern/libkern.h>
 
 class RamGiuTrong : public IOService {
     OSDeclareDefaultStructors(RamGiuTrong)
@@ -30,17 +31,45 @@ public:
 
 OSDefineMetaClassAndStructors(RamGiuTrong, IOService)
 
+extern "C" uint64_t max_mem;   // kpi.unsupported: tong RAM (byte)
+
 static volatile bool gStop = false;
 static volatile bool gThreadRunning = false;
 static uint32_t gArgThreshold = UINT32_MAX;   // UINT32_MAX = khong co boot-arg
 static int gPurges = 0;
-
+// v1.0.0 (02/12) nap duoc nhung khong don lan nao, log khoi dong bi troi khoi dmesg -> them sysctl trang thai:
+// tt: 1 luong chay, 2 tim thay bien dem trang trong, 3 dung sysctlbyname (du phong), 4 dang vong lap,
+//     8 khong doc duoc RAM trong, 9 nguong = 0 (tat)
+static int gState = 0, gThresholdS = 0, gLastFree = 0, gLastErr = 0;
 SYSCTL_INT(_debug, OID_AUTO, ramgiutrong, CTLFLAG_RD | CTLFLAG_LOCKED, &gPurges, 0, "RamGiuTrong: so lan don bo dem");
+SYSCTL_INT(_debug, OID_AUTO, ramgiutrong_tt, CTLFLAG_RD | CTLFLAG_LOCKED, &gState, 0, "RamGiuTrong: trang thai");
+SYSCTL_INT(_debug, OID_AUTO, ramgiutrong_nguong, CTLFLAG_RD | CTLFLAG_LOCKED, &gThresholdS, 0, "RamGiuTrong: nguong (trang)");
+SYSCTL_INT(_debug, OID_AUTO, ramgiutrong_trong, CTLFLAG_RD | CTLFLAG_LOCKED, &gLastFree, 0, "RamGiuTrong: so trang trong doc lan cuoi");
+SYSCTL_INT(_debug, OID_AUTO, ramgiutrong_loi, CTLFLAG_RD | CTLFLAG_LOCKED, &gLastErr, 0, "RamGiuTrong: loi sysctlbyname cuoi");
 
-static bool readU32(const char *name, uint32_t *out) {
+static struct sysctl_oid *gOids[] = {
+    &sysctl__debug_ramgiutrong, &sysctl__debug_ramgiutrong_tt, &sysctl__debug_ramgiutrong_nguong,
+    &sysctl__debug_ramgiutrong_trong, &sysctl__debug_ramgiutrong_loi};
+
+// Doc thang bien vm_page_free_count qua oid "vm.page_free_count" (SYSCTL_UINT, arg1 = &vm_page_free_count,
+// xnu bsd/vm/vm_unix.c) - khong can goi sysctl moi giay. sysctl__vm_children la KPI (kpi.bsd).
+static volatile unsigned int *gFreePtr = nullptr;
+static void findFreeCounter() {
+    struct sysctl_oid *o;
+    SLIST_FOREACH(o, &sysctl__vm_children, oid_link) {
+        if (o->oid_name && strcmp(o->oid_name, "page_free_count") == 0 && o->oid_arg1) {
+            gFreePtr = (volatile unsigned int *)o->oid_arg1;
+            return;
+        }
+    }
+}
+
+static bool readFree(uint32_t *out) {
+    if (gFreePtr) { *out = *gFreePtr; return true; }
     uint32_t v = 0;
     size_t len = sizeof(v);
-    if (sysctlbyname(name, &v, &len, nullptr, 0) != 0 || len != sizeof(v)) return false;
+    int e = sysctlbyname("vm.page_free_count", &v, &len, nullptr, 0);
+    if (e != 0 || len != sizeof(v)) { gLastErr = e ? e : -1; return false; }
     *out = v;
     return true;
 }
@@ -57,27 +86,34 @@ static int purgeMount(mount_t mp, void *) {
 
 static void worker(void *) {
     gThreadRunning = true;
+    gState = 1;
 
-    // Kext nap som (OSBundleRequired=Root): doi cay sysctl san sang.
-    uint64_t mem = 0;
-    size_t len = sizeof(mem);
-    for (int i = 0; i < 120 && !gStop; i++) {
-        len = sizeof(mem);
-        if (sysctlbyname("hw.memsize", &mem, &len, nullptr, 0) == 0 && mem != 0) break;
-        IOSleep(1000);
-    }
+    uint64_t mem = max_mem;
     uint32_t threshold = gArgThreshold;
     if (threshold == UINT32_MAX) threshold = (uint32_t)(mem / 4096 / 100 * 35);   // 35% RAM
-    IOLog("RamGiuTrong: bat dau, RAM %llu MB, don khi trong < %u trang (%u MB)\n",
-          mem >> 20, threshold, threshold / 256);
+    gThresholdS = (int)threshold;
+    if (threshold == 0) { gState = 9; gThreadRunning = false; return; }
 
-    while (!gStop && threshold != 0) {
+    // Oid vm.* co the dang ky sau khi kext nap: thu tim trong 120 giay, khong thay thi dung sysctlbyname.
+    for (int i = 0; i < 120 && !gStop && !gFreePtr; i++) {
+        findFreeCounter();
+        if (!gFreePtr) IOSleep(1000);
+    }
+    gState = gFreePtr ? 2 : 3;
+    IOLog("RamGiuTrong: bat dau, RAM %llu MB, don khi trong < %u trang (%u MB), tt=%d\n",
+          mem >> 20, threshold, threshold / 256, gState);
+
+    gState = 4;
+    while (!gStop) {
         uint32_t before = 0;
-        if (readU32("vm.page_free_count", &before) && before < threshold) {
+        if (!readFree(&before)) { gState = 8; IOSleep(2000); continue; }
+        gState = 4;
+        gLastFree = (int)before;
+        if (before < threshold) {
             vfs_iterate(0, purgeMount, nullptr);
             gPurges++;
             uint32_t after = 0;
-            readU32("vm.page_free_count", &after);
+            readFree(&after);
             if (gPurges <= 20 || gPurges % 100 == 0)
                 IOLog("RamGiuTrong: don lan %d: trong %u -> %u trang\n", gPurges, before, after);
             IOSleep(3000);   // cho bo dem kip giam truoc khi do lai
@@ -95,14 +131,14 @@ bool RamGiuTrong::start(IOService *provider) {
         IOLog("RamGiuTrong: tat boi boot-arg ramtrong=0\n");
         return true;
     }
-    sysctl_register_oid(&sysctl__debug_ramgiutrong);
+    for (auto *o : gOids) sysctl_register_oid(o);
     gStop = false;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     if (!IOCreateThread(worker, nullptr)) {
 #pragma clang diagnostic pop
         IOLog("RamGiuTrong: khong tao duoc luong\n");
-        sysctl_unregister_oid(&sysctl__debug_ramgiutrong);
+        for (auto *o : gOids) sysctl_unregister_oid(o);
         return false;
     }
     registerService();
@@ -112,6 +148,6 @@ bool RamGiuTrong::start(IOService *provider) {
 void RamGiuTrong::stop(IOService *provider) {
     gStop = true;
     for (int i = 0; i < 100 && gThreadRunning; i++) IOSleep(100);
-    if (gArgThreshold != 0) sysctl_unregister_oid(&sysctl__debug_ramgiutrong);
+    if (gArgThreshold != 0) for (auto *o : gOids) sysctl_unregister_oid(o);
     IOService::stop(provider);
 }
