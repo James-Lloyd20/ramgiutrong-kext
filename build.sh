@@ -7,9 +7,10 @@ SDK="${SDK:-MacKernelSDK}"
 [ -d "$SDK" ] || git clone --depth 1 https://github.com/acidanthera/MacKernelSDK "$SDK"
 echo "MacKernelSDK commit: $(git -C "$SDK" rev-parse HEAD)"
 
-LIBKMOD=$(find "$SDK" -path '*x86_64*' -name libkmod.a | head -1)
-LIBKMODCPP=$(find "$SDK" -path '*x86_64*' -name 'libkmodc++.a' | head -1)
-[ -n "$LIBKMOD" ] && [ -n "$LIBKMODCPP" ] || { echo "Khong thay libkmod.a / libkmodc++.a trong $SDK"; exit 1; }
+# x86_64 chi can libkmod.a (c_start: _start goi _realmain); cplus_start chi danh cho i386/ppc,
+# kernel x86_64 tu khoi tao C++ cho kext (MacKernelSDK Library/kmod/README).
+LIBKMOD="$SDK/Library/x86_64/libkmod.a"
+[ -f "$LIBKMOD" ] || { echo "Khong thay $LIBKMOD"; exit 1; }
 
 B=build; K="$B/RamGiuTrong.kext"
 rm -rf "$B"; mkdir -p "$K/Contents/MacOS"
@@ -19,7 +20,7 @@ CF="$T -mkernel -fapple-kext -fno-builtin -fno-common -fno-exceptions -fno-rtti 
 clang -x c $CF -c src/kmod_info.c -o "$B/kmod_info.o"
 clang++ -x c++ -std=c++17 $CF -c src/RamGiuTrong.cpp -o "$B/RamGiuTrong.o"
 clang++ $T -nostdlib -Xlinker -kext "$B/RamGiuTrong.o" "$B/kmod_info.o" \
-    "$LIBKMODCPP" "$LIBKMOD" -lcc_kext -o "$K/Contents/MacOS/RamGiuTrong"
+    "$LIBKMOD" -lcc_kext -o "$K/Contents/MacOS/RamGiuTrong"
 cp Info.plist "$K/Contents/Info.plist"
 
 echo "== Tu kiem =="
