@@ -37,7 +37,8 @@ for f in BSDKernel IOKit Libkern Mach BSDKernel.x86_64 IOKit.x86_64 Libkern.x86_
 done | sed 's/:.*//' | tr -d '\r' | sort -u > "$B/kpi.txt"
 [ "$(wc -l < "$B/kpi.txt")" -gt 1000 ] || { echo "LOI: khong tai duoc danh sach KPI"; exit 1; }
 nm -u "$BIN" | sort -u > "$B/undef.txt"
-comm -23 "$B/undef.txt" "$B/kpi.txt" > "$B/thieu.txt"
+# O du phong vtable (_RESERVED...) khong can export: kxld/OpenCore tu va (padslot)
+comm -23 "$B/undef.txt" "$B/kpi.txt" | grep -v "_RESERVED" > "$B/thieu.txt" || true
 echo "Ky hieu chua giai: $(wc -l < "$B/undef.txt"), khong co trong KPI ($XNU_TAG): $(wc -l < "$B/thieu.txt")"
 if [ -s "$B/thieu.txt" ]; then cat "$B/thieu.txt"; echo "LOI: co ky hieu ngoai KPI"; exit 1; fi
 grep -E '^_(vfs_iterate|vnode_iterate|ubc_msync|sysctlbyname|IOCreateThread)$' "$B/undef.txt"
