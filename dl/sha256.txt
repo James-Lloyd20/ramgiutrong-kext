@@ -1,1 +1,0 @@
-1eb7346c72a86095eedac1ca74052e36576197132e568171fdd49a1e309998cf  build/RamGiuTrong.kext/Contents/MacOS/RamGiuTrong
