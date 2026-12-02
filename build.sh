@@ -32,7 +32,7 @@ otool -l "$BIN" | grep ' cmd ' | sort | uniq -c | tee "$B/loadcmds.txt"
 if grep -q 'LC_DYLD_CHAINED_FIXUPS\|LC_DYLD_INFO' "$B/loadcmds.txt"; then echo "LOI: co dyld fixups"; exit 1; fi
 # Ky hieu chua giai phai nam trong danh sach export KPI cua xnu (kextlibs khong chay tren may ARM cua GitHub)
 XNU_TAG=xnu-12377.121.6
-for f in BSDKernel IOKit Libkern Mach; do
+for f in BSDKernel IOKit Libkern Mach BSDKernel.x86_64 IOKit.x86_64 Libkern.x86_64 Mach.x86_64; do
     curl -fsSL "https://raw.githubusercontent.com/apple-oss-distributions/xnu/$XNU_TAG/config/$f.exports"
 done | sed 's/:.*//' | tr -d '\r' | sort -u > "$B/kpi.txt"
 [ "$(wc -l < "$B/kpi.txt")" -gt 1000 ] || { echo "LOI: khong tai duoc danh sach KPI"; exit 1; }
